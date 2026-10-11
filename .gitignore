@@ -1,0 +1,27 @@
+# ====== 无需上传的文件夹======
+checkpoints/
+data/
+logs/
+onnx/
+pngs/
+runs/
+
+# ====== VS Code编辑器配置 ======
+.vscode/
+
+# ====== Python缓存、环境 ======
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+
+# ====== 模型权重兜底（防止漏写）======
+*.pth
+*.pt
+*.safetensors
+*.ckpt
+
+# ====== 临时、日志文件兜底 ======
+*.log
+*.tmp

@@ -1,0 +1,7 @@
+torch-pruning
+thop
+onnx
+onnx-simplifier
+onnxruntime
+onnxruntime-quantizer
+time
