@@ -13,7 +13,7 @@ import torch.optim as optim
 from torch.utils.data import random_split, DataLoader
 from tools.dataset_processor.cifar import cifar_div
 from tools import train, val, earlystop
-from tools.resume_tool import save_checkpoint
+from tools.resume_tool import save_checkpoint, load_checkpoint
 from tools.model_config import load_pruned_model_config
 
 if __name__ == "__main__":
@@ -36,7 +36,7 @@ if __name__ == "__main__":
     #创建模型参数保存路径"checkpoints/prune_resnet18"保存模型参数
     finetune_dir = os.path.join(base_dir, "checkpoints/finetune_resnet18")
     os.makedirs(finetune_dir, exist_ok=True)
-    #创建早停实例检测过拟合和模型精度收敛程度，同时保存best.py和last.py
+    #创建早停实例检测过拟合和模型精度收敛程度，同时保存best.pth
     stop_acc = earlystop.earlystop(finetune_dir, 0.89, patience = FINETUNE_PATIENCE)
 
     #创建图片保存文件夹,保存精度损失变化曲线
@@ -84,20 +84,10 @@ if __name__ == "__main__":
 
     #如需断点重训，重新加载起始epoch、最近val_acc和模型、优化器、余弦退火参数
     start_epoch = 0
+    best_metric = 0.0
+    #断点续训，加载上次训练截止epoch和模型精度，更新模型、优化器和余弦退火参数
     if RESUME_TRAIN:
-        last_path = os.path.join(finetune_dir, "last.pth")
-        ckpt = torch.load(last_path, map_location=device)
-        model.load_state_dict(ckpt["model_state_dict"])
-
-        start_epoch = ckpt["epoch"] + 1
-        best_metric = ckpt.get("best_metric", 0.0) # 没有这个key就默认0
-
-        # 如果传入优化器，并且ckpt里面存在优化器状态，才加载
-        if optimizer is not None and "optimizer_state_dict" in ckpt:
-            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-        # scheduler同理
-        if scheduler is not None and "scheduler_state_dict" in ckpt:
-            scheduler.load_state_dict(ckpt["scheduler_state_dict"])
+        start_epoch, best_metric = load_checkpoint(finetune_dir, model, device, optimizer, scheduler)
 
     #可视初始化
     log_dir = os.path.join(base_dir, "runs/finetune_resnet18/train_log")
@@ -154,8 +144,8 @@ if __name__ == "__main__":
         stop_acc.update(model, epoch, train_acc, val_acc)
 
         #每隔5个epoch，保存一遍epoch、val_acc、模型、优化器、余弦退火参数以备断点重训
-        if (epoch + 1)/3 == 0:
-            save_checkpoint(model, epoch, finetune_dir, best_metric=val_acc)
+        if (epoch + 1)/5 == 0:
+            save_checkpoint(model, epoch, finetune_dir, val_acc, optimizer, scheduler)
 
         if stop_acc.overfitting:    
                 break

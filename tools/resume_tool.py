@@ -27,13 +27,13 @@ def save_checkpoint(model, epoch, save_path, best_metric=None, optimizer=None, s
     torch.save(ckpt, last_path)
     print(f"Checkpoint saved at epoch {epoch} -> {last_path}")
 
-def load_checkpoint(ckpt_path, model, val_acc, optimizer=None, scheduler=None):
+def load_checkpoint(ckpt_path, model, device, optimizer=None, scheduler=None):
     """
     断点加载函数
     返回：(start_epoch, best_metric)
     """
     last_path = os.path.join(ckpt_path, "last.pth")
-    ckpt = torch.load(last_path, map_location="cpu")
+    ckpt = torch.load(last_path, map_location=device)
     model.load_state_dict(ckpt["model_state_dict"])
 
     start_epoch = ckpt["epoch"] + 1
@@ -45,5 +45,4 @@ def load_checkpoint(ckpt_path, model, val_acc, optimizer=None, scheduler=None):
     # scheduler同理
     if scheduler is not None and "scheduler_state_dict" in ckpt:
         scheduler.load_state_dict(ckpt["scheduler_state_dict"])
-
     return start_epoch, best_metric

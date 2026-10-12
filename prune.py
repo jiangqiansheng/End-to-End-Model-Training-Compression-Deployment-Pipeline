@@ -182,7 +182,7 @@ def check_pruned_model(model):
 # ============================================================
 # 9. 结构化剪枝
 # ============================================================
-def prune_model(model,example_input,base_prune_rates,scale,device,):
+def prune_model(model,example_input,base_prune_rates,scale,device):
     #每个scale对模型进行一次独立的结构化剪枝
     model = copy.deepcopy(model)
     model = model.to(device)
@@ -226,7 +226,7 @@ def prune_model(model,example_input,base_prune_rates,scale,device,):
         ignored_layers=ignored_layers,
         pruning_ratio_dict=prune_dict,
         global_pruning=False, #采用分层剪枝
-        round_to=None         #约束剪后通道数量为输入数据的整数倍（多为4/8），用于硬件部署中优化计算
+        round_to=None         #将剪后通道数量进一步向下取整为输入数据的整数倍（多为4/8），用于硬件部署中优化计算
     )
 
     # --------------------------------------------------------
