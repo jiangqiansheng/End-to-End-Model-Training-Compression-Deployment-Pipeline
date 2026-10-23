@@ -61,7 +61,7 @@ if __name__ == "__main__":
     (config, num_classes, hidden_channels_config) = load_pruned_model_config(config_path)
 
     model = CompactResNet18(num_classes=num_classes, hidden_channels_config= hidden_channels_config,).to(device)
-    weights_path = os.path.join(base_dir, "checkpoints/prune_resnet18/prune_unfintined.pth")
+    weights_path = os.path.join(base_dir, "checkpoints/prune_resnet18/pruned_unfinetuned.pth")
     model.load_state_dict(torch.load(weights_path, map_location=device))
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
@@ -141,7 +141,7 @@ if __name__ == "__main__":
         print(f"Epoch:{epoch+1} | TrainLoss:{avg_train_loss:.4f} | ValLoss:{avg_val_loss:.4f} | TrainAcc:{train_acc:.4f} | ValAcc:{val_acc:.4f}")
 
         # 保存权重，判断模型是否过拟合
-        stop_acc.update(model, epoch, train_acc, val_acc)
+        stop_acc.update(model, train_acc, val_acc)
 
         #每隔5个epoch，保存一遍epoch、val_acc、模型、优化器、余弦退火参数以备断点重训
         if (epoch + 1)/5 == 0:
@@ -171,8 +171,9 @@ if __name__ == "__main__":
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
 
     # Loss曲线
-    ax1.plot(range(1, epochs+1), train_loss_list, label="train_loss")
-    ax1.plot(range(1, epochs+1), val_loss_list, label="val_loss")
+    len_x = len(train_acc_list)
+    ax1.plot(range(1, len_x+1), train_loss_list, label="train_loss")
+    ax1.plot(range(1, len_x+1), val_loss_list, label="val_loss")
     ax1.set_xlabel("Epoch")
     ax1.set_ylabel("Loss")
     ax1.set_title("Train & Validation Loss")
@@ -180,8 +181,8 @@ if __name__ == "__main__":
     ax1.grid(alpha=0.3)
 
     # Accuracy曲线
-    ax2.plot(range(1, epochs+1), train_acc_list, label="train_acc")
-    ax2.plot(range(1, epochs+1), val_acc_list, label="val_acc")
+    ax2.plot(range(1, len_x+1), train_acc_list, label="train_acc")
+    ax2.plot(range(1, len_x+1), val_acc_list, label="val_acc")
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("Accuracy")
     ax2.set_title("Train & Validation Accuracy")

@@ -1,28 +1,48 @@
-from coefficent.coef import BATCH_SIZE,NUM_CLASSES,TRAIN_RATIO,SEED
-import os
-import csv
-import json
-from torch.utils.tensorboard import SummaryWriter
-import matplotlib.pyplot as plt
-import random
-import numpy as np
 import torch
 import torch.nn as nn
-import torch.optim as optim
-from torch.utils.data import random_split, DataLoader
-from tools import train, val, earlystop
-from tools.resume_tool import save_checkpoint
-import onnxruntime as ort
-from onnxruntime.quantization import quantize_static, CalibrationDataReader, QuantFormat, QuantType
+import os
+import random
+import numpy as np
+import copy
+
+from model.resnet18 import ResNet18
+from model.template import CompactResNet18
+from tools.model_config import load_pruned_model_config
+from coefficent.coef import SEED, NUM_CLASSES
+
+import csv
+import json
+import matplotlib.pyplot as plt
+
 from torchvision import datasets, transforms
-from model.template import ResNet18
+from torch.utils.data import DataLoader
+
+from torch.ao.quantization import get_default_qat_qconfig_mapping
+from torch.ao.quantization.quantize_fx import prepare_qat_fx, convert_fx
+import onnx
+import onnxruntime as ort
+
+def prepare_qat_model(float_model, map_config, device):
+    qconfig_mapping = map_config
+    example_inputs = (torch.randn(1, 3, 32, 32),).cpu() 
+    float_model = copy.deepcopy(float_model).cpu()
+    float_model.train()
+    with torch.no_grad():
+        output = float_model(*example_inputs)
+    if output.shape != (1, NUM_CLASSES):
+        raise RuntimeError(f"Unexpected model output shape: {output.shape}")
+    qat_model = prepare_qat_fx(
+        float_model,
+        qconfig_mapping,
+        example_inputs, #必须传入元组
+    )
+    qat_model = qat_model.to(device)
+    return qat_model
 
 
 if __name__ == "__main__":
-    torch.set_num_threads(4)
-    device = torch.device("cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"当前运行设备： {device}")
-    #排除随机数影响
     random.seed(SEED)
     np.random.seed(SEED)
     torch.manual_seed(SEED)           # CPU种子
@@ -32,98 +52,58 @@ if __name__ == "__main__":
         # 开启确定性算法，保证卷积等运算结果固定
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
-    torch.use_deterministic_algorithms(True)   #强制全部算子走确定性实现
+    torch.use_deterministic_algorithms(True)
 
-    # ===============================  构建校准集===============================
-    # 注意：预处理必须和推理时完全一致！非常关键！
-    transform_val = transforms.Compose([
-        transforms.Resize((32,32)),
-        transforms.ToTensor(),
-    ])
-    # 取验证集一部分做校准，不需要标签
+    #1.五组模型加载
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    raw_data_path = os.path.join(base_dir, "data/raw_data")
-    test_dataset = datasets.CIFAR10(root=raw_data_path, train=False, download=True, transform=transform_val)
-    # batch_size=1，不要开shuffle！
-    test_loader = DataLoader(test_dataset, batch_size=1, shuffle=False, num_workers=0)
+    #预训练模型加载
+    pretrain_model = ResNet18(num_classes=NUM_CLASSES).to(device)
+    pretrain_path = os.path.join(base_dir, "checkpoints/resnet18/best.pth")
+    pretrain_model.load_state_dict(torch.load(pretrain_path, map_location=device))
+    pretrain_model.eval()
 
-    #确定该项目内根目录作为基础路径
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-   
-    # ===================加载剪枝微调后和QAT训练后的32位pytorch模型=======================
-    #读取剪枝后模型的通道配置
-    channel_path = os.path.join(base_dir, "configs/channel.json")
-    with open(channel_path, "r", encoding="utf-8") as f:
-        load_ch_cfg = json.load(f)
-    
+    #微调后模型加载
+    channel_path = os.path.join(base_dir, "checkpoints/prune_resnet18/pruning_config.json")
+    (config, num_classes, hidden_channels_config) = load_pruned_model_config(channel_path)
+    finetune_model = CompactResNet18(num_classes=num_classes, hidden_channels_config= hidden_channels_config,).to(device)
     finetune_path = os.path.join(base_dir, "checkpoints/finetune_resnet18/best.pth")
-    py_finetune = ResNet18(NUM_CLASSES, load_ch_cfg).to(device)
-    py_finetune.load_state_dict(torch.load(finetune_path, map_location=device))
+    finetune_model.load_state_dict(torch.load(finetune_path, map_location=device))
+    finetune_model.eval()
 
-    qat_path = os.path.join(base_dir, "checkpoints/qat_resnet18/best.pth")
-    py_qat = ResNet18(NUM_CLASSES, load_ch_cfg).to(device)
-    py_qat.load_state_dict(torch.load(qat_path, map_location=device))
+    #QAT量化后模型加载
+    qat_config_path = os.path.join(base_dir, "checkpoints/qat_resnet18/resnet18_qat_config.json")
+    with open(qat_config_path, "r", encoding="utf-8") as f:
+        qat_dict = json.load(f)
+    qat_model = prepare_qat_model(finetune_model, qat_dict["qconfig_mapping"], device)
+    qat_model.cpu()
+    qat_model.eval()
+    quantized_model = convert_fx(qat_model)
+    quantized_path = os.path.join(base_dir, "checkpoints/qat_resnet18/int8_resnet18_qat.pth")
+    quantized_model.load_state_dict(torch.load(pretrain_path, map_location=device))
+    quantized_model.eval()
 
-    # ===================加载QAT量化的int8、PTQ量化前fp32和量化后int8的onnx=========
-    onnx_dir = os.path.join(base_dir, "onnx")
-    qat_path = os.path.join(onnx_dir, "resnet18_qat_int8.onnx")
-    ptq_path = os.path.join(onnx_dir, "resnet18_ptq_int8.onnx")
-    fp32_path = os.path.join(onnx_dir, "resnet18_finetune_fp32.onnx")
+    #fp32 onnx加载
+    fp32_raw_path = os.path.join(base_dir, "onnx/resnet18_finetuned_fp32.onnx")
+    fp32_onnx = ort.InferenceSession(fp32_raw_path)
+    input_fp32_onnx = fp32_onnx.get_inputs()[0].name
+    output_fp32_onnx = fp32_onnx.get_outputs()[0].name
 
-    fp32_onnx = ort.InferenceSession(fp32_path, providers=["CPUExecutionProvider"])
-    qat_onnx = ort.InferenceSession(qat_path, providers=["CPUExecutionProvider"])
-    ptq_onnx = ort.InferenceSession(ptq_path, providers=["CPUExecutionProvider"])
+    #int8 onnx加载
+    int8_onnx_path = os.path.join(base_dir, "onnx/ptq_int8.onnx")
+    int8_onnx = ort.InferenceSession(int8_onnx_path)
+    input_int8_onnx = int8_onnx.get_inputs()[0].name
+    output_int8_onnx = int8_onnx.get_outputs()[0].name
 
-    # 初始化计数器
-    acc_fp32_torch = 0
-    acc_qat_torch = 0
-    acc_fp32_onnx = 0
-    acc_qat_onnx = 0
-    acc_ptq_onnx = 0
-    total = 0
-
-    for img_tensor, label in test_loader:
-        img_tensor = img_tensor.cpu()
-        # ========= PyTorch推理 =========
-        with torch.no_grad():
-            logits_finetune = py_finetune(img_tensor)
-            logits_qat = py_qat(img_tensor)
-        pred_fp32_torch = torch.argmax(logits_finetune, dim=1)
-        pred_qat_torch = torch.argmax(logits_qat, dim=1)
-
-        # ========= ONNX推理：tensor -> numpy =========
-        img_np = img_tensor.numpy()
-        input_name_fp32 = fp32_onnx.get_inputs()[0].name
-        logits_fp32_onnx = fp32_onnx.run(None, {input_name_fp32: img_np})[0]
-
-        input_name_qat = qat_onnx.get_inputs()[0].name
-        logits_qat_onnx = qat_onnx.run(None, {input_name_qat: img_np})[0]
-
-        input_name_ptq = ptq_onnx.get_inputs()[0].name
-        logits_ptq_onnx = ptq_onnx.run(None, {input_name_ptq: img_np})[0]
-
-        # ONNX logits转成numpy的预测
-        pred_fp32_onnx = np.argmax(logits_fp32_onnx, axis=1)
-        pred_qat_onnx = np.argmax(logits_qat_onnx, axis=1)
-        pred_ptq_onnx = np.argmax(logits_ptq_onnx, axis=1)
-
-        # 统计正确样本
-        acc_fp32_torch += np.sum(pred_fp32_torch.numpy() == label.numpy())
-        acc_qat_torch += np.sum(pred_qat_torch.numpy() == label.numpy())
-        acc_fp32_onnx += np.sum(pred_fp32_onnx == label.numpy())
-        acc_qat_onnx += np.sum(pred_qat_onnx == label.numpy())
-        acc_ptq_onnx += np.sum(pred_ptq_onnx == label.numpy())
-        total += label.shape[0]
-
-        # 最后计算各模型精度
-        acc_fp32_torch /= total
-        acc_qat_torch /= total
-        acc_fp32_onnx /= total
-        acc_qat_onnx /= total
-        acc_ptq_onnx /= total
+    #测试集加载
+    test_transform = transforms.Compose([
+            transforms.ToTensor(),
+            transforms.Normalize(mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010))
+        ])
+    raw_data_path = os.path.join(base_dir, "data/raw_data")
+    test_dataset = datasets.CIFAR10(root=raw_data_path, train=False, download=True, transform=test_transform)
+    calib_loader = DataLoader(test_dataset, batch_size=1, shuffle=False, num_workers=0)
 
 
-        
 
 
 

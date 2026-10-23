@@ -26,7 +26,8 @@ def train(model, epoch, device, train_loader, criterion, mode, lam, optimizer, s
         optimizer.step()
         ce_loss_sum += ce_loss.item()
 
-    scheduler.step()
+    if scheduler is not None:
+        scheduler.step()
     avg_train_loss = ce_loss_sum / len2
     train_acc = correct_train / len2
 
