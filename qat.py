@@ -283,7 +283,7 @@ if __name__ == "__main__":
     qat_model.eval()
     quantized_model = convert_fx(qat_model) #真正量化，融合conv和bn层，convert后模型只能在cpu训练,但属于pytorch私有量化，不支持QDQ
     # 保存量化模型
-    quantized_path = os.path.join(qat_dir, "int8_resnet18_qat.pth")
+    quantized_path = os.path.join(qat_dir, "resnet18_qat.pth")
     torch.save(quantized_model.state_dict(), quantized_path)
     print(f"QAT完成，已导出INT8量化模型参数到{quantized_path}")
 

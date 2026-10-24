@@ -8,7 +8,7 @@ import random
 import numpy as np
 import torch
 
-import onnx
+import finetune_onnx
 from onnxsim import simplify
 import onnxscript
 import onnxruntime as ort
@@ -67,7 +67,7 @@ if __name__ == "__main__":
 
     # ====================== pytorch与onnx精度对比 ======================
     #检查模型结构
-    onnx_test = onnx.load(onnx_export_path)
+    onnx_test = finetune_onnx.load(onnx_export_path)
     '''
     若要更进一步折叠常量数据，可使用onnxsim
     model_simp, check = simplyfy(model,
@@ -85,7 +85,7 @@ if __name__ == "__main__":
          raise AssertionError(化简后模型输出不一致，不要保存该模型)  
     onnx.save(model_simp, ...)
     '''
-    onnx.checker.check_model(onnx_test, full_check=True)
+    finetune_onnx.checker.check_model(onnx_test, full_check=True)
     print("ONNX模型结构检查通过")
 
     # ONNX Runtime加载onnx进行推理

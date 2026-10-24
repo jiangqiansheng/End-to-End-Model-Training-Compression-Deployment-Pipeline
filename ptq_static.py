@@ -75,6 +75,7 @@ if __name__ == "__main__":
     # 开启静态PTQ量化 
     print("开启静态PTQ量化")
     int8_onnx_path = os.path.join(base_dir, "onnx/ptq_int8.onnx")
+    quant_params = {}
     quantize_static(
         model_input=fp32_advanced_path,
         model_output=int8_onnx_path,
@@ -84,8 +85,8 @@ if __name__ == "__main__":
         weight_type=QuantType.QInt8,
         # 校准算法：MinMax简单稳定；Entropy(KL散度)精度更好，CNN推荐KL
         calibrate_method=CalibrationMethod.Entropy,
-        per_channel=False # True:各通道单独scale/zeropoint，量化精度更高，但很多vitis dpu不支持; False:每个卷积层所有数据共享scale，,zeropoint=0,精度下降更大
-    
+        per_channel=False, # True:各通道单独scale/zeropoint，量化精度更高，但很多vitis dpu不支持; False:每个卷积层所有数据共享scale，,zeropoint=0,精度下降更大
+        extra_options=quant_params
     )
     print(f"PTQ静态量化完成，INT8 ONNX保存在 {int8_onnx_path}")
 
